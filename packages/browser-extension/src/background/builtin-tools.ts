@@ -166,6 +166,49 @@ export async function registerBuiltinTools(): Promise<void> {
       },
     },
     {
+      name: 'screenshot',
+      description:
+        'NOT PREFERRED — last resort. Captures the visible viewport of a tab as an image (expensive in tokens, ' +
+        'unsearchable). Use it ONLY for visual/style checks: comparing rendered UI against a mock/design, spacing, ' +
+        'colors, layout breakage. For text, state, DOM structure, values or errors use inject_script / get_console_log ' +
+        'instead. The tab must be the active tab in its window (pass activate:true to switch to it first). Viewport only, ' +
+        'no full page; scroll via inject_script to capture other regions.',
+      params: {
+        tabId: { type: 'number', description: 'Tab id to capture. Omit for the active tab.', optional: true },
+        activate: { type: 'boolean', description: 'Bring the tab to the front first if it is not active. Default false.', optional: true },
+        format: { type: 'string', description: '"jpeg" (default, smaller) or "png" (lossless, for pixel-exact checks).', optional: true },
+        quality: { type: 'number', description: 'JPEG quality 1-100. Default 70.', optional: true },
+      },
+      fn: async (args) => {
+        const { tabId, activate, format, quality } = (args ?? {}) as {
+          tabId?: number;
+          activate?: boolean;
+          format?: string;
+          quality?: number;
+        };
+        const tab = await chrome.tabs.get(await resolveTabId(tabId));
+        if (!tab.active) {
+          if (!activate) {
+            throw new Error(`Tab ${tab.id} is not the active tab in its window; pass activate:true to switch to it first.`);
+          }
+          await chrome.tabs.update(tab.id!, { active: true });
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        const imageFormat = format === 'png' ? 'png' : 'jpeg';
+        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
+          format: imageFormat,
+          ...(imageFormat === 'jpeg' ? { quality: Math.min(100, Math.max(1, Math.round(quality ?? 70))) } : {}),
+        });
+        const data = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        return {
+          content: [
+            { type: 'image', data, mimeType: `image/${imageFormat}` },
+            { type: 'text', text: `Viewport of tab ${tab.id} (${tab.url}).` },
+          ],
+        };
+      },
+    },
+    {
       name: 'inject_persistent_script',
       description:
         'Registers JavaScript that re-runs automatically at the start of every future page load matching matchOrigin ' +

@@ -27,7 +27,9 @@ using the exact same `register_page_tool_by_code` / `register_page_tool_by_path`
   startup: `get_network_log` (read-only `chrome.webRequest` capture, ring-buffered
   per tab), `get_console_log` (a `document_start` content-script pair patches the
   page's own `console.*` and relays it back), `inject_script` (one-shot
-  `chrome.scripting.executeScript`), and `inject_persistent_script` /
+  `chrome.scripting.executeScript`), `screenshot` (viewport image via
+  `chrome.tabs.captureVisibleTab`, returned as an MCP image block; its description
+  steers agents to use it only for visual checks against mocks), and `inject_persistent_script` /
   `unregister_persistent_script` (re-runs on every matching future navigation via
   `chrome.scripting.registerContentScripts`, until unregistered).
 
