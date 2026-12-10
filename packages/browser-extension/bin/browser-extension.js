@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npx entry point for a non-developer end user: `npx browser-extension
+// Packaging entry point, run from a checkout: `node bin/browser-extension.js
 // [outDir] [--zip] [--rebuild]`. Builds (if needed) and packages both
 // browser targets into an ordinary folder (or zips), then prints
 // load-unpacked instructions for both browsers. Actual logic lives in
@@ -11,7 +11,7 @@ import { runBuildAndPackage } from '../scripts/package-dist.mjs';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) {
   console.log(`
-Usage: npx browser-extension [outDir] [options]
+Usage: node bin/browser-extension.js [outDir] [options]
 
 Builds and packages the js-bridge-mcp Connector browser extension for
 Chrome and Firefox into a plain folder you can load unpacked.

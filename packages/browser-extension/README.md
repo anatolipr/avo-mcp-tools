@@ -133,18 +133,31 @@ folder.
 - **Firefox**: `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on" →
   select any file inside `dist/firefox/` (e.g. `manifest.json`).
 
-## For non-developers: `npx browser-extension`
+## For non-developers: download a release
+
+This package is `"private": true` and is **not** published to npm. Do not run
+`npx browser-extension`: the `browser-extension` name on npm belongs to an unrelated
+package, so `npx` would download and run someone else's code.
+
+Instead, download `chrome.zip` or `firefox.zip` from the latest `browser-extension-v*`
+release on the [GitHub releases page](https://github.com/anatolipr/avo-mcp-tools/releases),
+unzip it to a folder you will keep, and load that folder as described in
+[Load unpacked](#load-unpacked). The repo's [INSTALL.md](../../INSTALL.md#browser-extension-load-unpacked)
+has the same steps in more detail.
+
+### Packaging from a checkout
+
+The `bin` script packages a local build into plain folders or zips (the release
+workflow uses the same script). Run it from this repo, not through `npx`:
 
 ```sh
-npx browser-extension                  # -> ./avo-browser-extension/{chrome,firefox}/
-npx browser-extension ./my-folder      # custom output location
-npx browser-extension --zip            # chrome.zip / firefox.zip instead of folders
-npx browser-extension --rebuild        # force a fresh build first
+node bin/browser-extension.js                  # -> ./avo-browser-extension/{chrome,firefox}/
+node bin/browser-extension.js ./my-folder      # custom output location
+node bin/browser-extension.js --zip            # chrome.zip / firefox.zip instead of folders
+node bin/browser-extension.js --rebuild        # force a fresh build first
 ```
 
-Prints load-unpacked instructions for both browsers once done. In the common case
-(installed from a published npm package) this just packages the already-built
-`dist/`, shipped via `prepublishOnly` — no build step at run time.
+It prints load-unpacked instructions for both browsers once done.
 
 ## Manual test checklist
 

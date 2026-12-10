@@ -1,100 +1,78 @@
 # avo-mcp-tools
 
-A minimal working example of the pattern: one Node process holds a shared,
-in-memory store; a browser tab (Lit web component, signal-backed input)
-syncs to it over WebSocket; an MCP server exposes `get`/`set` tools over the
-same store, so an agent and a human can both read and write the same field
-live.
+MCP servers and helpers that let an AI agent work with a person through real tools: a shared memory of
+skills and notes, live browser pages, and forms. This repo is an npm-workspace monorepo. Each package lives
+in `packages/` and is published to npm on its own.
 
+## Install
+
+**Start here: [INSTALL.md](INSTALL.md).** It has copy-paste steps for each server, the JSON config for your
+MCP client (Claude Code, Claude Desktop, VS Code/Copilot), and how to load the browser extension.
+
+The short version: you need Node.js 22 or newer. Start a server, keep it running, then add its URL to your
+MCP client.
+
+```sh
+npx scaffoldify-mcp --memory-dir ~/memory-bucket   # memory bucket, port 8767
+npx js-bridge-mcp                                   # js-bridge-mcp, port 8766
+npx mcp-form                                        # mcp-form, port 8765
 ```
- browser tab (Lit) <--WS--> [ mcp-tenant-lib ]  <--MCP/HTTP--> agent (Claude, etc.)
-                              Store (single
-                              source of truth)
-```
-
-This repo is an npm workspace with two packages:
-- `packages/mcp-tenant-lib/` — generic tenant/session bookkeeping + MCP/HTTP/WS
-  wiring, reusable across projects.
-- `packages/mcp-form/` — this form app: field config, MCP tool definitions,
-  and the Lit UI. Depends on `mcp-tenant-lib`.
-
-Fields are declared once, in `packages/mcp-form/config/fields.json` — the
-UI and the MCP tools are both generated from that file. Add a field there and
-it's immediately gettable/settable, no new code required.
-
-## Setup
-
-```bash
-npm install
-npm start -w mcp-form
-```
-
-This starts an HTTP+WebSocket server (default `http://localhost:8765`)
-serving the form page, with MCP exposed over streamable HTTP at `/mcp` on
-the same port.
-
-Open `http://localhost:8765` in a browser to see the live form.
-
-## Wiring it into Claude Desktop, Claude Code, or Copilot
-
-The server exposes MCP over streamable HTTP at `/mcp` on the same port as
-the web UI (needs the server already running via `npm start -w mcp-form`):
 
 ```json
 {
   "mcpServers": {
-    "mcp-form": {
-      "type": "http",
-      "url": "http://localhost:8765/mcp"
-    }
+    "memory-bucket": { "type": "http", "url": "http://localhost:8767/mcp" },
+    "js-bridge-mcp": { "type": "http", "url": "http://localhost:8766/mcp" },
+    "mcp-form":      { "type": "http", "url": "http://localhost:8765/mcp" }
   }
 }
 ```
 
-Add this to `claude_desktop_config.json`, `.mcp.json` for Claude Code, or
-your Copilot MCP config file.
+You only need the servers you want. Each one works without the others.
 
-Then, in a conversation:
+## Packages
 
-- **"What's the form URL?"** → calls `get_form_url`, gives you the link to open
-- **"What is the firstName field value?"** → calls `get_field`
-- **"Set firstName to Joe"** → calls `set_field`, which updates the store and
-  broadcasts to every open browser tab over WebSocket — you'll see the input
-  update live, with no page reload
+### For end users
 
-## Adding more fields
+| Package | npm | What it does |
+| --- | --- | --- |
+| [mcp-memory-bucket](packages/mcp-memory-bucket) | `scaffoldify-mcp` | Memory bucket: stores reusable skills and working notes (plans, specs, session summaries) as Markdown files, with search and a web UI. |
+| [js-bridge-mcp](packages/js-bridge-mcp) | `js-bridge-mcp` | Turns JavaScript functions in any browser page into MCP tools. Can also proxy other MCP servers. |
+| [mcp-form](packages/mcp-form) | `mcp-form` | A live web form that the agent defines and the user fills in, instead of a long run of chat questions. |
+| [browser-extension](packages/browser-extension) | not on npm ([releases](https://github.com/anatolipr/avo-mcp-tools/releases)) | Chrome/Firefox extension for js-bridge-mcp. Keeps pages connected across reloads and adds tab, console and network tools. |
+| [mcp-terminal](packages/mcp-terminal) | `avo-mcp-terminal` | Sandboxed file and shell tools, as an MCP stdio server or a copy/paste relay page. |
+| [human-mcp-relay](packages/human-mcp-relay) | `human-mcp-relay` | A drop-in popup that lets a person relay tool calls by hand into a chat that has no MCP connection. |
 
-Edit `packages/mcp-form/config/fields.json`:
+### Shared library
 
-```json
-{
-  "fields": [
-    { "name": "firstName", "label": "First Name", "type": "string", "default": "" },
-    { "name": "email", "label": "Email", "type": "string", "default": "" }
-  ]
-}
+| Package | npm | What it does |
+| --- | --- | --- |
+| [mcp-tenant-lib](packages/mcp-tenant-lib) | `mcp-tenant-lib` | Tenant/session bookkeeping plus MCP, HTTP and WebSocket wiring. Used by `mcp-form`, `js-bridge-mcp` and `browser-extension`. |
+
+Each package's README has its full documentation.
+
+## How the pieces fit
+
+Most servers here follow one pattern: a Node process holds the state, a browser tab syncs to it over
+WebSocket, and an MCP endpoint exposes the same state to the agent. The agent and the person see and change
+the same thing live.
+
+```
+ browser tab  <--WebSocket-->  server (mcp-tenant-lib)  <--MCP over HTTP-->  agent
+                               one source of truth
 ```
 
-Restart the server. The new field renders in the UI automatically, and
-`get_field`/`set_field` accept it immediately (the MCP tool schema's `field`
-enum is generated from this file at startup).
+## Development
 
-## Where to take this next
+```sh
+git clone https://github.com/anatolipr/avo-mcp-tools.git
+cd avo-mcp-tools
+npm install
+npm run build -w mcp-tenant-lib     # build the shared library first
+npm run build -w <package>          # then the package you work on
+npm start -w <package>              # for the servers
+```
 
-- **Per-field types beyond string** — `type` in the config is currently
-  informational only; wire it into both the `<input>`'s `type=` attribute
-  and a per-field zod schema (`number`, `boolean`, etc.) for `set_field`.
-- **Risk tiers** — add a `risk: "safe" | "destructive"` field to the config
-  and have the MCP tool require an extra confirmation step for destructive
-  writes before this pattern touches anything real.
-- **Resources, not just tools** — expose each field as an MCP *resource*
-  too (not only a tool), so an agent can subscribe to `resources/updated`
-  instead of polling `get_field`.
-- **Swap the transport** — the `Store` class doesn't know or care whether
-  it's being driven by streamable-HTTP MCP, WebMCP
-  (`navigator.modelContext`), or a browser-extension bridge — only
-  `packages/mcp-tenant-lib/src/http.ts` would change.
-- **Reuse the server for another project** — see
-  `docs/refactor-plan.md` for the in-progress plan to make
-  `mcp-tenant-lib` pluggable into non-form projects (e.g. adding MCP
-  tools to an existing TODO app).
+Publishing: CI publishes a package to npm when its `version` in `package.json` changes on `main`. The
+browser extension is released as zips when a `browser-extension-v*` tag is pushed. If you change
+`mcp-tenant-lib`, bump the dependency range in each package that uses it (see [CLAUDE.md](CLAUDE.md)).

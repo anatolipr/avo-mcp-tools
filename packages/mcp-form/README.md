@@ -18,9 +18,24 @@ from free text turn by turn.
 npx mcp-form
 ```
 
-Starts the server (default port `8765`) and prints a URL for the live form UI. Point an MCP
-client at the same server (stdio via the `mcp-form` bin, or HTTP — see below) so it can call the
-form tools.
+Starts the server (default port `8765`) and prints a URL for the live form UI. Keep it running.
+The server speaks MCP over streamable HTTP only (no stdio), at `/mcp` on the same port. Point your
+MCP client at it:
+
+```json
+{
+  "mcpServers": {
+    "mcp-form": {
+      "type": "http",
+      "url": "http://localhost:8765/mcp"
+    }
+  }
+}
+```
+
+Or, in Claude Code: `claude mcp add --scope user --transport http mcp-form http://localhost:8765/mcp`.
+See the repo's [INSTALL.md](../../INSTALL.md#where-the-client-config-goes) for where this config goes
+in each client.
 
 Environment variables:
 
