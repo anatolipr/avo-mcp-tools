@@ -15,10 +15,18 @@ import {
   isDebuggerApiAvailable,
   requestDebuggerApproval,
   ensureDebuggerAttached,
+  isDebuggerAttached,
   startDebuggerDetachTracking,
 } from './debugger-permission.js';
-import { readResponseBody, modifyRequest, unregisterRequestModifier, clearDebuggerStateForTab } from './debugger-tools.js';
+import {
+  readResponseBody,
+  modifyRequest,
+  unregisterRequestModifier,
+  clearDebuggerStateForTab,
+  evaluateInTab,
+} from './debugger-tools.js';
 import { findConnectedTabs, listConnectedTabs } from './connected-tabs.js';
+import { setCspBypass, listCspBypasses } from './csp-bypass.js';
 import { tabAlreadyConnected } from './connect-tab.js';
 
 const DEBUGGER_GATED_TOOL_NAMES = ['read_response_body', 'modify_request', 'unregister_request_modifier'];
@@ -123,6 +131,7 @@ export async function registerBuiltinTools(): Promise<void> {
         'Unlike pasting into DevTools, a bare expression is NOT auto-printed — the code runs as a function body ' +
         '(new Function(code)), so it must contain an explicit top-level `return` statement to produce a result ' +
         '(e.g. "return 1+1;", not "1+1"); otherwise this resolves to undefined with no error. ' +
+        'If the page CSP blocks eval, Chrome falls back to the debugger (CSP-exempt; the human approves the first attach per tab). ' +
         'Defaults to the active tab if tabId is omitted.',
       params: {
         code: {
@@ -133,13 +142,57 @@ export async function registerBuiltinTools(): Promise<void> {
       },
       fn: async (args) => {
         const { code, tabId } = args as { code: string; tabId?: number };
-        return injectScriptOnce(await resolveTabId(tabId), code);
+        const resolvedTabId = await resolveTabId(tabId);
+        try {
+          return await injectScriptOnce(resolvedTabId, code);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (!/EvalError|unsafe-eval|Content Security Policy/i.test(message)) throw err;
+          // Page CSP blocks eval. On Chrome, retry through the debugger's
+          // Runtime.evaluate, which CSP does not apply to. The human approves
+          // the first attach to a tab (same gate as enable_debugger_tools).
+          if (isDebuggerApiAvailable()) {
+            const approved =
+              isDebuggerAttached(resolvedTabId) ||
+              (await requestDebuggerApproval(
+                `Tab ${resolvedTabId}'s Content-Security-Policy blocks inject_script. Approve to run the agent's code through Chrome's debugger instead.`
+              ));
+            if (approved) return evaluateInTab(resolvedTabId, code);
+          }
+          throw new Error(`${message} (page CSP blocks eval: run bypass_csp on this tab, then retry)`);
+        }
+      },
+    },
+    {
+      name: 'bypass_csp',
+      description:
+        'Strips Content-Security-Policy (and -Report-Only) response headers for one tab or all tabs, so inject_script works ' +
+        'on pages whose CSP blocks eval or inline script. Applies to page loads AFTER it is set, so it reloads the tab by ' +
+        'default. Lasts until disabled or browser restart. A CSP set by a <meta> tag in the page is not removed. ' +
+        'Returns the active bypasses (tab ids, or "all").',
+      params: {
+        enabled: { type: 'boolean', description: 'true to strip CSP, false to restore it. Default true.', optional: true },
+        tabId: { type: 'number', description: 'Tab id. Omit for the active tab.', optional: true },
+        allTabs: { type: 'boolean', description: 'Apply to every tab instead of one. Default false.', optional: true },
+        reload: { type: 'boolean', description: 'Reload the tab so the change takes effect. Default true.', optional: true },
+      },
+      fn: async (args) => {
+        const { enabled = true, tabId, allTabs = false, reload = true } = (args ?? {}) as {
+          enabled?: boolean;
+          tabId?: number;
+          allTabs?: boolean;
+          reload?: boolean;
+        };
+        const resolvedTabId = allTabs && tabId === undefined ? undefined : await resolveTabId(tabId);
+        await setCspBypass(enabled, allTabs ? undefined : resolvedTabId);
+        if (reload && resolvedTabId !== undefined) await chrome.tabs.reload(resolvedTabId);
+        return { active: await listCspBypasses(), reloaded: reload && resolvedTabId !== undefined ? resolvedTabId : null };
       },
     },
     {
       name: 'human_devtool',
       description:
-        'Fallback for when inject_script fails or cannot reach a tab at all (most commonly: the page\'s Content-Security-Policy ' +
+        'Fallback for when inject_script fails even after bypass_csp and its debugger fallback (e.g. a <meta> CSP on Firefox), or cannot reach a tab at all (most commonly: the page\'s Content-Security-Policy ' +
         'blocks \'unsafe-eval\', so inject_script\'s new Function(code) throws an EvalError no matter what code is passed — ' +
         'this happens on sites like claude.ai). Returns a ready-to-paste DevTools Console snippet that runs YOUR code directly ' +
         'in the human\'s own Console session, which is exempt from the page\'s script-src CSP the same way hand-typing in ' +

@@ -105,3 +105,26 @@ export function clearDebuggerStateForTab(tabId: number): void {
     modifiersByTab.delete(tabId);
   }
 }
+
+// CSP-proof fallback for inject_script: CDP's Runtime.evaluate runs code the
+// way the DevTools console does, so the page's script-src / 'unsafe-eval' CSP
+// (header OR <meta>) does not apply. The code is wrapped as a function body to
+// keep inject_script's explicit-`return` contract, and awaitPromise lets an
+// async body resolve before the value is returned.
+export async function evaluateInTab(tabId: number, code: string): Promise<unknown> {
+  await ensureDebuggerAttached(tabId);
+  const response = await sendCommand<{
+    result: { value?: unknown; description?: string };
+    exceptionDetails?: { text?: string; exception?: { description?: string } };
+  }>(tabId, 'Runtime.evaluate', {
+    expression: `(function () {\n${code}\n})()`,
+    returnByValue: true,
+    awaitPromise: true,
+    userGesture: true,
+  });
+  if (response.exceptionDetails) {
+    const details = response.exceptionDetails;
+    throw new Error(details.exception?.description ?? details.text ?? 'Runtime.evaluate threw');
+  }
+  return response.result.value;
+}

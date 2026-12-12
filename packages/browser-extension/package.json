@@ -1,6 +1,6 @@
 {
   "name": "browser-extension",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
   "description": "Chrome/Firefox WebExtension for js-bridge-mcp: keeps a page's connection alive across reloads/navigations, and exposes the extension itself as a persistent, directly-addressable root tool-provider connection.",
