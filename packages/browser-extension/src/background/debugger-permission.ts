@@ -69,10 +69,16 @@ export async function requestDebuggerApproval(reason: string): Promise<boolean> 
 }
 
 const attachedTabs = new Set<number>();
+// Concurrent callers (e.g. a timed-out call still awaiting approval plus its retry)
+// must share one attach, or the second chrome.debugger.attach fails with
+// "Another debugger is already attached".
+const pendingAttaches = new Map<number, Promise<void>>();
 
 export async function ensureDebuggerAttached(tabId: number): Promise<void> {
   if (attachedTabs.has(tabId)) return;
-  await new Promise<void>((resolve, reject) => {
+  const pending = pendingAttaches.get(tabId);
+  if (pending) return pending;
+  const attach = new Promise<void>((resolve, reject) => {
     chrome.debugger.attach({ tabId }, CDP_VERSION, () => {
       if (chrome.runtime.lastError) {
         reject(new Error(chrome.runtime.lastError.message));
@@ -81,7 +87,9 @@ export async function ensureDebuggerAttached(tabId: number): Promise<void> {
       attachedTabs.add(tabId);
       resolve();
     });
-  });
+  }).finally(() => pendingAttaches.delete(tabId));
+  pendingAttaches.set(tabId, attach);
+  return attach;
 }
 
 export function isDebuggerAttached(tabId: number): boolean {

@@ -24,6 +24,7 @@ import {
   unregisterRequestModifier,
   clearDebuggerStateForTab,
   evaluateInTab,
+  exposeClosure,
 } from './debugger-tools.js';
 import { findConnectedTabs, listConnectedTabs } from './connected-tabs.js';
 import { setCspBypass, listCspBypasses } from './csp-bypass.js';
@@ -311,6 +312,43 @@ export async function registerBuiltinTools(): Promise<void> {
         await ensureDebuggerAttached(resolvedTabId);
         registerDebuggerGatedTools();
         return { approved: true, tabId: resolvedTabId, message: 'read_response_body and modify_request are now available.' };
+      },
+    });
+    tools.push({
+      name: 'expose_closure',
+      description:
+        'Chrome-only. Publishes the variables a page function closes over (its [[Scopes]], as DevTools shows them) as live ' +
+        'page globals at window[globalName][key][varName], so inject_script can read or write state no code exports — e.g. ' +
+        'ref()/reactive()/computed in a production Vue <script setup> component: pass its render closure, ' +
+        '"__vue.find(\'MyComp\')[0].render" after running the Vue locator. Objects are published by reference, so writing ' +
+        'exposedRef.value updates the page. Names in minified bundles are short (t, n, r); use the returned previews to tell ' +
+        'them apart. Variables a closure never references may be optimized away by V8. Uses Chrome\'s debugger: the human ' +
+        'approves the first attach per tab.',
+      params: {
+        expression: { type: 'string', description: 'Page JS expression that evaluates to a function, e.g. "__vue.find(\'App\')[0].render".' },
+        key: { type: 'string', description: 'Name to publish under, e.g. the component name.' },
+        tabId: { type: 'number', description: 'Tab id. Omit for the active tab.', optional: true },
+        globalName: { type: 'string', description: 'Page global to publish into. Default "__closures".', optional: true },
+        includeModuleScope: {
+          type: 'boolean',
+          description: 'Also publish ES-module top-level variables (can be large). Default false.',
+          optional: true,
+        },
+      },
+      fn: async (args) => {
+        const { expression, key, tabId, globalName, includeModuleScope } = args as {
+          expression: string;
+          key: string;
+          tabId?: number;
+          globalName?: string;
+          includeModuleScope?: boolean;
+        };
+        const resolvedTabId = await resolveTabId(tabId);
+        const approved =
+          isDebuggerAttached(resolvedTabId) ||
+          (await requestDebuggerApproval(`A connected agent wants to read closure variables on tab ${resolvedTabId} using Chrome's debugger.`));
+        if (!approved) return { approved: false, message: 'Not approved (declined or dismissed).' };
+        return exposeClosure(resolvedTabId, expression, key, { globalName, includeModuleScope });
       },
     });
   }

@@ -128,3 +128,110 @@ export async function evaluateInTab(tabId: number, code: string): Promise<unknow
   }
   return response.result.value;
 }
+
+// Publishes the variables a page function closes over as page globals, using
+// the same [[Scopes]] internal property DevTools shows. This reaches state that
+// no code path exports - e.g. ref()s in a production Vue <script setup>
+// component, whose template is inlined into a render closure so
+// instance.setupState is empty. Live objects are published (not copies), so
+// writing to an exposed Vue Ref/reactive updates the page.
+export interface ClosureVariable {
+  name: string;
+  scope: string;
+  preview: string;
+}
+
+interface RemoteObject {
+  objectId?: string;
+  value?: unknown;
+  unserializableValue?: string;
+  description?: string;
+}
+
+interface PropertyDescriptor {
+  name: string;
+  value?: RemoteObject;
+}
+
+const EXPOSE_GROUP = 'mcp-expose-closure';
+const SKIPPED_SCOPES = /^(Script|Global|With)/;
+
+function toCallArgument(v: RemoteObject | undefined): object {
+  if (!v) return {};
+  if (v.objectId) return { objectId: v.objectId };
+  if (v.unserializableValue) return { unserializableValue: v.unserializableValue };
+  return { value: v.value };
+}
+
+async function getOwnProperties(tabId: number, objectId: string) {
+  return sendCommand<{ result: PropertyDescriptor[]; internalProperties?: PropertyDescriptor[] }>(tabId, 'Runtime.getProperties', {
+    objectId,
+    ownProperties: true,
+  });
+}
+
+export async function exposeClosure(
+  tabId: number,
+  expression: string,
+  key: string,
+  opts: { globalName?: string; includeModuleScope?: boolean } = {}
+): Promise<{ global: string; variables: ClosureVariable[] }> {
+  const globalName = opts.globalName ?? '__closures';
+  await ensureDebuggerAttached(tabId);
+  try {
+    const evaluated = await sendCommand<{ result: RemoteObject; exceptionDetails?: { exception?: { description?: string }; text?: string } }>(
+      tabId,
+      'Runtime.evaluate',
+      { expression, objectGroup: EXPOSE_GROUP }
+    );
+    if (evaluated.exceptionDetails) {
+      throw new Error(evaluated.exceptionDetails.exception?.description ?? evaluated.exceptionDetails.text ?? 'expression threw');
+    }
+    const fnId = evaluated.result.objectId;
+    if (!fnId) throw new Error(`expression did not evaluate to a function: ${evaluated.result.description ?? String(evaluated.result.value)}`);
+
+    const scopes = (await getOwnProperties(tabId, fnId)).internalProperties?.find((p) => p.name === '[[Scopes]]');
+    if (!scopes?.value?.objectId) throw new Error('expression is not a function with closure scopes (native or bound function?)');
+
+    const variables: ClosureVariable[] = [];
+    for (const scope of (await getOwnProperties(tabId, scopes.value.objectId)).result) {
+      const scopeName = scope.value?.description ?? '';
+      if (!scope.value?.objectId || SKIPPED_SCOPES.test(scopeName)) continue;
+      if (!opts.includeModuleScope && scopeName.startsWith('Module')) continue;
+      for (const v of (await getOwnProperties(tabId, scope.value.objectId)).result) {
+        // Scopes are innermost-first; an outer variable of the same name is shadowed.
+        if (variables.some((x) => x.name === v.name)) continue;
+        await sendCommand(tabId, 'Runtime.callFunctionOn', {
+          objectId: fnId,
+          functionDeclaration: 'function (g, k, n, v) { ((window[g] ??= {})[k] ??= {})[n] = v; }',
+          arguments: [{ value: globalName }, { value: key }, { value: v.name }, toCallArgument(v.value)],
+        });
+        variables.push({ name: v.name, scope: scopeName, preview: '' });
+      }
+    }
+
+    // Previews are computed in the page so Vue refs/reactives read as their values,
+    // which is how minified closure names (t, n, r...) get identified.
+    const previews = await sendCommand<{ result: { value?: Record<string, string> } }>(tabId, 'Runtime.callFunctionOn', {
+      objectId: fnId,
+      returnByValue: true,
+      functionDeclaration: `function (g, k) {
+        const short = (x) => { try { const s = JSON.stringify(x); return s === undefined ? String(x) : s.length > 160 ? s.slice(0, 157) + '...' : s; } catch { return '[unserializable]'; } };
+        const out = {};
+        for (const [n, v] of Object.entries(window[g][k])) {
+          out[n] = v && v.__v_isRef ? 'ref ' + short(v.value)
+            : v && v.__v_isReactive ? 'reactive ' + short(v)
+            : typeof v === 'function' ? 'function ' + (v.name || '(anonymous)')
+            : v instanceof Node ? '[' + v.nodeName + ']'
+            : short(v);
+        }
+        return out;
+      }`,
+      arguments: [{ value: globalName }, { value: key }],
+    });
+    for (const v of variables) v.preview = previews.result.value?.[v.name] ?? '';
+    return { global: `window.${globalName}[${JSON.stringify(key)}]`, variables };
+  } finally {
+    await sendCommand(tabId, 'Runtime.releaseObjectGroup', { objectGroup: EXPOSE_GROUP }).catch(() => undefined);
+  }
+}

@@ -45,6 +45,11 @@ using the exact same `register_page_tool_by_code` / `register_page_tool_by_path`
   on the target tab. Once approved and attached, `read_response_body` and
   `modify_request` (CDP `Network`/`Fetch` domains) are added to the manifest via a
   resend; they're removed again automatically on `chrome.debugger.onDetach`.
+  `expose_closure` (also present whenever `chrome.debugger` exists) uses the same
+  approval prompt on first attach, then reads a page function's `[[Scopes]]` via CDP
+  `Runtime.getProperties` and publishes the closed-over variables as live page
+  globals (`window.__closures[key]`) — e.g. `ref()`s of a production Vue
+  `<script setup>` component, which no page code can reach.
 - **Phase 5** — `request_reconnect` MCP tool: a new reserved call
   (`REMOTE_REQUEST_RECONNECT_CALL`) added to `mcp-tenant-lib`, alongside the
   existing three. Against a page connection it's a no-op ack (a page's own socket
