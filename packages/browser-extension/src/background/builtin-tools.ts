@@ -18,14 +18,15 @@ import {
   isDebuggerAttached,
   startDebuggerDetachTracking,
 } from './debugger-permission.js';
+import { readResponseBody, clearDebuggerStateForTab, evaluateInTab, exposeClosure } from './debugger-tools.js';
 import {
-  readResponseBody,
   modifyRequest,
   unregisterRequestModifier,
-  clearDebuggerStateForTab,
-  evaluateInTab,
-  exposeClosure,
-} from './debugger-tools.js';
+  addMock,
+  listMocks,
+  removeMocks,
+  clearInterceptionForTab,
+} from './fetch-interception.js';
 import { findConnectedTabs, listConnectedTabs } from './connected-tabs.js';
 import { setCspBypass, listCspBypasses } from './csp-bypass.js';
 import { tabAlreadyConnected } from './connect-tab.js';
@@ -351,6 +352,76 @@ export async function registerBuiltinTools(): Promise<void> {
         return exposeClosure(resolvedTabId, expression, key, { globalName, includeModuleScope });
       },
     });
+    tools.push({
+      name: 'mock_response',
+      description:
+        'Chrome-only. Mocks responses on a tab for requests whose URL matches urlPattern (CDP wildcards: * any run, ? one ' +
+        'char), for every later request incl. reloads, until unregister_mock or the debugger detaches. Two modes: ' +
+        '(1) body/status/headers answers without contacting the server (Content-Type defaults to JSON when body parses, ' +
+        'CORS headers and preflights are handled); (2) jsonMergePatch lets the real request through and RFC 7386-merges ' +
+        'the patch into its JSON response (null deletes a key, arrays replace), optionally overriding status/headers. ' +
+        'The newest matching mock wins. Mocks are per tab and kept across extension worker restarts. Uses Chrome\'s ' +
+        'debugger: the human approves the first attach per tab. Returns an id.',
+      params: {
+        urlPattern: { type: 'string', description: 'e.g. "*/api/campaigns*" or "https://host/path?id=*".' },
+        tabId: { type: 'number', description: 'Tab id. Omit for the active tab.', optional: true },
+        method: { type: 'string', description: 'Only mock this HTTP method. Omit for any.', optional: true },
+        status: { type: 'number', description: 'Response status. Default 200 (mode 1) or the real one (mode 2).', optional: true },
+        headers: { type: 'string', description: 'JSON object of response headers to set.', optional: true },
+        body: { type: 'string', description: 'Mode 1 response body (JSON text or anything else).', optional: true },
+        jsonMergePatch: { type: 'string', description: 'Mode 2: JSON merge patch applied to the real response.', optional: true },
+      },
+      fn: async (args) => {
+        const { urlPattern, tabId, method, status, headers, body, jsonMergePatch } = args as {
+          urlPattern: string;
+          tabId?: number;
+          method?: string;
+          status?: number;
+          headers?: string;
+          body?: string;
+          jsonMergePatch?: string;
+        };
+        if (body !== undefined && jsonMergePatch !== undefined) {
+          throw new Error('Pass either body (replace the response) or jsonMergePatch (patch the real one), not both.');
+        }
+        const resolvedTabId = await resolveTabId(tabId);
+        const approved =
+          isDebuggerAttached(resolvedTabId) ||
+          (await requestDebuggerApproval(`A connected agent wants to mock network responses on tab ${resolvedTabId} using Chrome's debugger.`));
+        if (!approved) return { approved: false, message: 'Not approved (declined or dismissed).' };
+        const id = await addMock(resolvedTabId, {
+          urlPattern,
+          method,
+          status,
+          headers: headers ? (JSON.parse(headers) as Record<string, string>) : undefined,
+          body,
+          jsonMergePatch: jsonMergePatch === undefined ? undefined : JSON.parse(jsonMergePatch),
+        });
+        return { id, tabId: resolvedTabId };
+      },
+    });
+    tools.push({
+      name: 'list_mocks',
+      description: 'Lists active mock_response rules (with ids), for one tab or all tabs.',
+      params: { tabId: { type: 'number', description: 'Tab id. Omit for all tabs.', optional: true } },
+      fn: async (args) => {
+        const { tabId } = (args ?? {}) as { tabId?: number };
+        return { mocks: await listMocks(tabId) };
+      },
+    });
+    tools.push({
+      name: 'unregister_mock',
+      description: 'Removes a mock_response rule by id, or every mock on tabId when id is omitted.',
+      params: {
+        id: { type: 'string', description: 'id returned by mock_response.', optional: true },
+        tabId: { type: 'number', description: 'Restrict to this tab; with no id, clears all its mocks.', optional: true },
+      },
+      fn: async (args) => {
+        const { id, tabId } = (args ?? {}) as { id?: string; tabId?: number };
+        if (!id && typeof tabId !== 'number') throw new Error('Pass id, tabId, or both.');
+        return { removed: await removeMocks({ id, tabId }) };
+      },
+    });
   }
 
   registerHostTools(tools);
@@ -358,6 +429,7 @@ export async function registerBuiltinTools(): Promise<void> {
   if (isDebuggerApiAvailable()) {
     startDebuggerDetachTracking((tabId) => {
       clearDebuggerStateForTab(tabId);
+      clearInterceptionForTab(tabId);
       unregisterHostTools(DEBUGGER_GATED_TOOL_NAMES);
     });
   }

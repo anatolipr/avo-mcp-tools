@@ -50,6 +50,17 @@ using the exact same `register_page_tool_by_code` / `register_page_tool_by_path`
   `Runtime.getProperties` and publishes the closed-over variables as live page
   globals (`window.__closures[key]`) — e.g. `ref()`s of a production Vue
   `<script setup>` component, which no page code can reach.
+  `mock_response` / `list_mocks` / `unregister_mock` (also present whenever
+  `chrome.debugger` exists, same first-attach approval) mock network responses for
+  data mocking: a rule either answers matching requests itself (`body`/`status`/
+  `headers`, never contacting the server; CORS headers and preflights handled) or
+  lets the real request through and applies an RFC 7386 `jsonMergePatch` to its JSON
+  response. Rules are per tab, the newest matching rule wins, and they last until
+  removed or the debugger detaches. All CDP `Fetch` interception (mocks and
+  `modify_request`) goes through `src/background/fetch-interception.ts`, because
+  `Fetch.enable` replaces a tab's whole pattern set; its state is kept in
+  `chrome.storage.session` so it survives a service-worker restart. Pure matching/
+  merge logic is in `mock-rules.ts`.
 - **Phase 5** — `request_reconnect` MCP tool: a new reserved call
   (`REMOTE_REQUEST_RECONNECT_CALL`) added to `mcp-tenant-lib`, alongside the
   existing three. Against a page connection it's a no-op ack (a page's own socket
@@ -200,7 +211,13 @@ It prints load-unpacked instructions for both browsers once done.
    context isn't applicable — just click the banner's "Cancel"/close in-browser) and
    confirm `read_response_body`/`modify_request` disappear from `describe_tools`
    again.
-8. Open two tabs on the same known origin (or reuse one from step 3). Manually close
+8. Chrome only, data mocking: on a page that fetches JSON, call `mock_response` with
+   `{ urlPattern: "*/some/api*", body: "{\"mocked\":true}" }` and approve the
+   notification; reload and confirm the page renders the mocked data. Add a second
+   rule with `jsonMergePatch` on another endpoint and confirm only the patched fields
+   change. `list_mocks` shows both; `unregister_mock` with `tabId` clears them and a
+   reload shows real data again.
+9. Open two tabs on the same known origin (or reuse one from step 3). Manually close
    the page's connection (e.g. reload without the extension's auto-reconnect firing,
    or wait for it — either way, ensure no live connection exists for that tab), then
    call `request_reconnect` with `targetOrigin` set to that origin. Confirm the tab

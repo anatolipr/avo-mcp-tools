@@ -25,6 +25,8 @@ import { startKeepalive } from './keepalive.js';
 import { registerBuiltinTools } from './builtin-tools.js';
 import { recordConsoleCapture } from './console-log.js';
 import { startConnectionBadge } from './connection-badge.js';
+import { isDebuggerApiAvailable } from './debugger-permission.js';
+import { startFetchInterception } from './fetch-interception.js';
 
 console.log('[browser-extension] service worker starting');
 
@@ -32,6 +34,7 @@ startAutoReconnect();
 startMessageHandler(recordConsoleCapture);
 startExtensionConnection();
 startConnectionBadge();
+if (isDebuggerApiAvailable()) startFetchInterception();
 startKeepalive(() => {
   // The alarm firing is enough to wake/keep the worker alive; connectStateSocket
   // already owns its own reconnect loop for an actually-dropped socket, so

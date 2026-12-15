@@ -80,12 +80,22 @@ export async function ensureDebuggerAttached(tabId: number): Promise<void> {
   if (pending) return pending;
   const attach = new Promise<void>((resolve, reject) => {
     chrome.debugger.attach({ tabId }, CDP_VERSION, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
+      const error = chrome.runtime.lastError;
+      if (!error) {
+        attachedTabs.add(tabId);
+        resolve();
         return;
       }
-      attachedTabs.add(tabId);
-      resolve();
+      // A service-worker restart forgets attachedTabs while Chrome keeps this
+      // extension attached; a command succeeding proves the session is ours.
+      chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression: '0' }, () => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(error.message));
+          return;
+        }
+        attachedTabs.add(tabId);
+        resolve();
+      });
     });
   }).finally(() => pendingAttaches.delete(tabId));
   pendingAttaches.set(tabId, attach);
