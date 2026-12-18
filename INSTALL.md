@@ -103,7 +103,48 @@ server to look for relevant skills."
 Turns JavaScript functions in any browser page into MCP tools. The page connects to the server over a
 WebSocket, and the agent calls the page's tools through MCP.
 
-### 1. Start the server
+### Option A: let the MCP client start it (no terminal)
+
+Add js-bridge-mcp as a stdio server. The client runs `js-bridge-mcp --stdio`, which starts the server in the
+background when it is not already running and relays to it. All clients share that one server.
+
+```json
+{
+  "mcpServers": {
+    "js-bridge-mcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "js-bridge-mcp", "--stdio"]
+    }
+  }
+}
+```
+
+Claude Code, one command:
+
+```sh
+claude mcp add --scope user js-bridge-mcp -- npx -y js-bridge-mcp --stdio
+```
+
+VS Code / Copilot (`.vscode/mcp.json` or your user `mcp.json`):
+
+```json
+{
+  "servers": {
+    "js-bridge-mcp": { "type": "stdio", "command": "npx", "args": ["-y", "js-bridge-mcp", "--stdio"] }
+  }
+}
+```
+
+The server keeps running after the client exits, so connected pages stay connected. It does not open the
+dashboard; go to `http://localhost:8766` to see it. Its log is in `~/.js-bridge-mcp.log`. To stop it, run
+`npx js-bridge-mcp stop`.
+
+Then go to [step 3](#3-connect-a-page).
+
+### Option B: start the server yourself
+
+#### 1. Start the server
 
 ```sh
 npx js-bridge-mcp
@@ -112,7 +153,7 @@ npx js-bridge-mcp
 The server listens on port 8766 and opens its dashboard in your browser. Run `npx js-bridge-mcp --help` to
 see all options. By default, only this machine can connect.
 
-### 2. Connect your MCP client
+#### 2. Connect your MCP client
 
 ```json
 {

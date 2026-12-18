@@ -14,5 +14,5 @@
     "noEmit": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src/server.ts", "src/tools/**/*.ts", "src/types.ts", "src/proxy/**/*.ts"]
+  "include": ["src/server.ts", "src/stdio-launcher.ts", "src/tools/**/*.ts", "src/types.ts", "src/proxy/**/*.ts"]
 }

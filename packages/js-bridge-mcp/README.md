@@ -40,6 +40,22 @@ Starts the MCP + WS + `main.js` server on port 8766. Point an MCP client at
 `http://localhost:8766/mcp`, then serve `legacy-page/hello-world.html` (or
 your own page) with any static file server.
 
+### As a stdio server (no terminal)
+
+```bash
+npx -y js-bridge-mcp --stdio
+```
+
+Put this command in your MCP client config instead of the URL. The client
+starts it; it starts the HTTP server in the background when none is running
+on the port (no dashboard tab, log in `~/.js-bridge-mcp.log`), then relays MCP
+messages to `/mcp`. Every client shares that one server, so a bridged page's
+tools show up in all of them. The server keeps running when the client exits;
+stop it with `npx js-bridge-mcp stop`. If the server stops while a client is
+running, the launcher starts it again and the client reloads its tool list.
+Other options (`--persist-page-tools`, `PORT`, ...) are passed on to the
+server when the launcher starts it.
+
 ### From this repo
 
 ```bash
@@ -58,6 +74,7 @@ connected to anything.
 
 | Flag | Environment variable | Effect |
 | --- | --- | --- |
+| `--stdio` | | Run as a stdio MCP server that starts the HTTP server in the background if needed and relays to it. See "As a stdio server". |
 | `--allow-remote` | `JS_BRIDGE_MCP_ALLOW_REMOTE=1` | Accept connections from other devices. Default: this machine only. |
 | `--allow-origin <url>` (repeatable) | `JS_BRIDGE_MCP_ALLOWED_ORIGINS=<url>,<url>` | Let page JavaScript on that web origin call `/mcp` and `/api/*`. |
 | `--force-kill-port` | `JS_BRIDGE_MCP_FORCE_KILL_PORT=1` | Kill whatever holds the port, even if it is not js-bridge-mcp. |
@@ -67,6 +84,7 @@ connected to anything.
 | | `PROXY_CALL_TIMEOUT_MS` | Default timeout for a proxied tool call. Default 60000. |
 | | `JS_BRIDGE_MCP_PROXY_RECONNECT=0` | Do not auto-reconnect a proxy whose upstream dropped. |
 | | `JS_BRIDGE_MCP_NO_OPEN=1` | Do not open the dashboard in a browser on start. |
+| | `JS_BRIDGE_MCP_LOG_PATH` | Server log when `--stdio` starts the server. Default `~/.js-bridge-mcp.log`. |
 | | `PAGE_TOOLS_PATH` | File for `--persist-page-tools`. Default `~/.js-bridge-mcp-page-tools.json`. |
 | | `JS_BRIDGE_MCP_CALL_LOG_LIMIT` | How many tool calls the call log keeps. Default 200, maximum 5000, 0 turns the log off. |
 | | `JS_BRIDGE_MCP_CALL_LOG_TTL_MINUTES` | How long the call log keeps a call. Default 60. |
